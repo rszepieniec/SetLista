@@ -19,6 +19,18 @@ Mobilny śpiewnik dla zespołów muzycznych, chórów i grup, które grają raze
 
 Dziennik prac, uzupełniany mniej więcej raz w miesiącu. Najnowsze wpisy są na górze.
 
+### Grudzień 2026
+
+- Nowe logo, ikona aplikacji i nagłówek „SetLista”, stopka „powered by Grupka”.
+- Kolory kafelków: jeden kolor albo gradient dla zespołów, Mojego śpiewnika i Moich setlist.
+- Sortowanie piosenek: alfabetycznie, ostatnio oglądane, ostatnio dodane do setlisty.
+- Zaznaczanie i usuwanie wielu piosenek naraz (przytrzymanie). Z Mojego śpiewnika usuwane są tylko moje kopie.
+- Pasek postępu przy imporcie i usuwaniu wielu piosenek.
+- Powiadomienie na czacie o zmianie setlisty; usunięte piosenki znikają też z setlist.
+- Prostszy wygląd list piosenek (bez ikon przy każdej piosence).
+- Poprawki błędów: zawieszony ekran ładowania po usunięciu zespołu, zła ostatnia wiadomość na kafelku zespołu.
+- Skrypt z danymi testowymi dla emulatora. 48 testów aplikacji i 44 testy reguł.
+
 ### Październik 2026
 
 - Projekt Flutter (iOS, Android, web) podłączony do Firebase: projekt `setlista-app`, Authentication, Cloud Firestore w regionie `europe-central2`.
@@ -65,6 +77,7 @@ Przykładowe zastosowania: zespół grający covery, chór, grupa na próbach, o
 | Czat | Wiadomości i automatyczne zdarzenia: nowa setlista, dodana lub zmieniona piosenka, komentarz, dołączenie do zespołu |
 | Import | Wiele plików naraz z telefonu lub Dysku Google, elastyczny format, polskie kodowania |
 | Granie | Przewijanie tekstu, rozmiar czcionki, przechodzenie między piosenkami gestem, tryb jasny i ciemny |
+| Porządek | Sortowanie piosenek (A–Z, ostatnio oglądane, ostatnio w setliście), usuwanie wielu naraz, własne kolory kafelków |
 | Offline | Lokalna kopia danych: teksty działają bez internetu, a zmiany wysyłają się po powrocie połączenia |
 
 ## Funkcje opcjonalne
@@ -92,7 +105,7 @@ Pomysły do rozważenia w dalszej części projektu:
 ### Model danych
 
 ```
-users/{uid}                      profil, ostatnio przeczytane czaty
+users/{uid}                      profil, ostatnio przeczytane czaty, kolory kafelków
 presence/{uid}                   czy ktoś ma otwartą aplikację
 invites/{kod}                    kod zaproszenia do zespołu (ważny 7 dni)
 teams/{teamId}                   zespół albo "Mój śpiewnik" (personal_<uid>)
@@ -163,6 +176,10 @@ lib/
   import/                import piosenek z plików
   grammar.dart           treść zdarzeń na czacie
   preferences.dart       ustawienia zapamiętywane na urządzeniu
+  song_sort.dart         sortowanie list piosenek
+  color_picker.dart      wybór koloru kafelków
+assets/branding/         logo i ikona aplikacji
+tool/                    skrypty pomocnicze (dane testowe dla emulatora)
 firestore.rules          reguły bezpieczeństwa (backend)
 firestore_tests/         testy reguł
 test/                    testy aplikacji

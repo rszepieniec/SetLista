@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../color_picker.dart';
 import '../data/repository.dart';
 import '../messages.dart';
 import '../models.dart';
@@ -23,7 +24,8 @@ class TeamScreen extends StatelessWidget {
       valueListenable: repository.teams,
       builder: (context, _, _) {
         final team = repository.team(teamId);
-        // Zespół zniknął z listy (opuszczony/usunięty) - ekran zaraz się zamknie.
+        // Zespół zniknął z listy (opuszczony/usunięty) - TeamHomeScreen zamyka
+        // wszystkie ekrany zespołu, ten też.
         if (team == null) return Scaffold(appBar: AppBar());
         return _TeamView(repository: repository, team: team);
       },
@@ -50,6 +52,19 @@ class _TeamView extends StatelessWidget {
     } catch (e) {
       showMessage('Nie udało się utworzyć zaproszenia: $e');
     }
+  }
+
+  Future<void> _pickColor(BuildContext context) async {
+    final colors = await showTileColorPicker(
+      context,
+      title: 'Kolor kafelka zespołu',
+      icon: Icons.groups,
+      initial: team.colors,
+    );
+    if (colors == null) return;
+    repository
+        .setTeamColors(team, colors)
+        .catchError((Object e) => showMessage('Nie udało się: $e'));
   }
 
   Future<void> _rename(BuildContext context) async {
@@ -104,7 +119,11 @@ class _TeamView extends StatelessWidget {
     if (!ok || !context.mounted) return;
     try {
       await repository.leaveTeam(team);
-      if (context.mounted) Navigator.of(context).pop();
+      // Ekran startowy - ekrany zespołu zamyka też TeamHomeScreen, gdy zespół
+      // zniknie z listy; popUntil jest bezpieczne, gdy coś już zamknięto.
+      if (context.mounted) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      }
     } catch (e) {
       showMessage('Nie udało się: $e');
     }
@@ -123,7 +142,11 @@ class _TeamView extends StatelessWidget {
     if (!ok || !context.mounted) return;
     try {
       await repository.deleteTeam(team);
-      if (context.mounted) Navigator.of(context).pop();
+      // Ekran startowy - ekrany zespołu zamyka też TeamHomeScreen, gdy zespół
+      // zniknie z listy; popUntil jest bezpieczne, gdy coś już zamknięto.
+      if (context.mounted) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+      }
     } catch (e) {
       showMessage('Nie udało się: $e');
     }
@@ -153,10 +176,30 @@ class _TeamView extends StatelessWidget {
             title: Text(team.name, style: theme.textTheme.titleMedium),
             subtitle: const Text('Nazwa zespołu'),
             trailing: team.canEdit(_uid)
-                ? IconButton(
-                    tooltip: 'Zmień nazwę',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: () => _rename(context),
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Kolor kafelka',
+                        onPressed: () => _pickColor(context),
+                        // Kółko w obecnym kolorze/gradiencie zespołu.
+                        icon: team.colors.isEmpty
+                            ? const Icon(Icons.palette_outlined)
+                            : Container(
+                                width: 24,
+                                height: 24,
+                                decoration: tileDecoration(
+                                  team.colors,
+                                  radius: 12,
+                                ),
+                              ),
+                      ),
+                      IconButton(
+                        tooltip: 'Zmień nazwę',
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () => _rename(context),
+                      ),
+                    ],
                   )
                 : null,
           ),

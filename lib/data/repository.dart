@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show Color;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -168,6 +169,38 @@ class Repository {
     _addEvent(batch, ref.id, MessageType.teamCreated, subject: name);
     await _waitIfOnline(traced('create ${ref.path} ("$name")', batch.commit));
     return ref.id;
+  }
+
+  /// Kolor kafelka zespołu (widzą go wszyscy członkowie). Pusta lista = domyślny.
+  Future<void> setTeamColors(Team team, List<Color> colors) => traced(
+    'update ${_team(team.id).path} colors',
+    () => _team(team.id).update({'colors': colorsToJson(colors)}),
+  );
+
+  /// Kolory moich kafelków ("songbook", "setlists") - w profilu, więc takie
+  /// same na wszystkich moich urządzeniach.
+  Stream<Map<String, List<Color>>> tileColors() {
+    final ref = _db.collection('users').doc(uid);
+    return tracedStream(
+      '${ref.path} (tileColors)',
+      ref.snapshots(),
+      describe: (s) => 'exists=${s.exists}',
+    ).map((s) {
+      final raw = s.data()?['tileColors'] as Map? ?? const {};
+      return {
+        for (final e in raw.entries) e.key as String: colorsFromJson(e.value),
+      };
+    });
+  }
+
+  Future<void> setTileColors(String tile, List<Color> colors) {
+    final ref = _db.collection('users').doc(uid);
+    return traced(
+      'update ${ref.path} tileColors.$tile',
+      () => ref.set({
+        'tileColors': {tile: colorsToJson(colors)},
+      }, SetOptions(merge: true)),
+    );
   }
 
   Future<void> renameTeam(Team team, String name) {
@@ -357,16 +390,68 @@ class Repository {
     );
   }
 
-  /// Usuwa piosenkę; jej ostatnia wersja zostaje w historii.
-  Future<void> deleteSong(String teamId, Song song) {
-    final ref = _songs(teamId).doc(song.id);
-    final batch = _db.batch()
-      ..set(ref.collection('revisions').doc(), {
-        ..._revision(song),
-        'deleted': true,
-      })
-      ..delete(ref);
-    return traced('delete ${ref.path} ("${song.title}")', batch.commit);
+  /// Usuwa piosenkę (i z setlist tego śpiewnika); ostatnia wersja zostaje w historii.
+  Future<void> deleteSong(String teamId, Song song) =>
+      deleteSongs(teamId, [song]);
+
+  /// Usuwa wiele piosenek naraz z jednego śpiewnika (paczkami - Firestore
+  /// przyjmuje do 500 zapisów, a każda piosenka to 2 zapisy: historia + usunięcie).
+  Future<void> deleteSongs(
+    String teamId,
+    List<Song> songs, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    const chunk = 200;
+    for (var start = 0; start < songs.length; start += chunk) {
+      final part = songs.skip(start).take(chunk).toList();
+      final batch = _db.batch();
+      for (final song in part) {
+        final ref = _songs(teamId).doc(song.id);
+        batch
+          ..set(ref.collection('revisions').doc(), {
+            ..._revision(song),
+            'deleted': true,
+          })
+          ..delete(ref);
+      }
+      await _waitIfOnline(
+        traced(
+          'delete ${part.length} piosenek z ${_songs(teamId).path}',
+          batch.commit,
+        ),
+      );
+      onProgress?.call(start + part.length, songs.length);
+    }
+    await _removeFromSetlists(teamId, [for (final s in songs) s.id]);
+  }
+
+  /// Usuwa piosenki z setlist danego śpiewnika (po usunięciu lub przeniesieniu).
+  Future<void> _removeFromSetlists(String teamId, List<String> songIds) async {
+    final ids = songIds.toSet();
+    final snapshot = await traced(
+      'get ${_playlists(teamId).path}',
+      () => _playlists(teamId).get(),
+      describe: (s) => '${s.docs.length} setlist',
+    );
+    final affected = [
+      for (final doc in snapshot.docs)
+        if ((doc.data()['songIds'] as List? ?? const []).any(ids.contains)) doc,
+    ];
+    if (affected.isEmpty) return;
+    final batch = _db.batch();
+    for (final doc in affected) {
+      // arrayRemove - bez nadpisywania zmian, które ktoś robi w tym samym czasie.
+      batch.update(doc.reference, {
+        'songIds': FieldValue.arrayRemove(ids.toList()),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await _waitIfOnline(
+      traced(
+        'usuń ${ids.length} piosenek z ${affected.length} setlist',
+        batch.commit,
+      ),
+    );
   }
 
   /// Kopiuje (albo przenosi) piosenkę do innego śpiewnika. Zwraca false, gdy
@@ -401,9 +486,13 @@ class Repository {
     }
     unawaited(
       traced(
-        '${move ? 'move' : 'copy'} ${song.id} -> ${target.path}',
-        batch.commit,
-      ).catchError((Object _) {}),
+            '${move ? 'move' : 'copy'} ${song.id} -> ${target.path}',
+            batch.commit,
+          )
+          .then((_) {
+            if (move) return _removeFromSetlists(fromTeamId, [song.id]);
+          })
+          .catchError((Object _) {}),
     );
     return true;
   }
@@ -445,17 +534,23 @@ class Repository {
     return ids;
   }
 
-  /// Zapisuje zaimportowane piosenki (paczkami - Firestore przyjmuje do 500
-  /// zapisów naraz). Zwraca id nowych piosenek.
-  Future<List<String>> importSongs(String teamId, List<ImportedSong> songs) =>
-      _writeSongs(teamId, songs);
+  /// Zapisuje zaimportowane piosenki paczkami i zgłasza postęp
+  /// ([onProgress] po każdej paczce). Zwraca id nowych piosenek.
+  Future<List<String>> importSongs(
+    String teamId,
+    List<ImportedSong> songs, {
+    void Function(int done, int total)? onProgress,
+  }) => _writeSongs(teamId, songs, onProgress: onProgress);
 
   Future<List<String>> _writeSongs(
     String teamId,
-    List<ImportedSong> songs,
-  ) async {
+    List<ImportedSong> songs, {
+    void Function(int done, int total)? onProgress,
+  }) async {
     final ids = <String>[];
-    const chunk = 400;
+    // Małe paczki, żeby pasek postępu przesuwał się płynnie
+    // (limit Firestore to 500 zapisów w jednej paczce).
+    const chunk = 50;
     for (var start = 0; start < songs.length; start += chunk) {
       final part = songs.skip(start).take(chunk).toList();
       final batch = _db.batch();
@@ -489,6 +584,7 @@ class Repository {
           batch.commit,
         ),
       );
+      onProgress?.call(start + part.length, songs.length);
     }
     return ids;
   }
@@ -588,8 +684,12 @@ class Repository {
     DateTime? date,
     bool clearDate = false,
     List<String>? songIds,
+    List<String>? previousSongIds,
   }) {
     final ref = _playlists(teamId).doc(playlistId);
+    // Czas dodania każdej nowej piosenki (do sortowania "ostatnio w setliście").
+    final before = previousSongIds?.toSet();
+    final after = songIds?.toSet();
     return traced(
       'update ${ref.path}',
       () => ref.update({
@@ -597,9 +697,30 @@ class Repository {
         if (date != null || clearDate)
           'date': date == null ? null : Timestamp.fromDate(date),
         'songIds': ?songIds,
+        if (before != null && after != null) ...{
+          for (final id in after.difference(before))
+            'addedAt.$id': FieldValue.serverTimestamp(),
+          for (final id in before.difference(after))
+            'addedAt.$id': FieldValue.delete(),
+        },
         'updatedAt': FieldValue.serverTimestamp(),
       }),
     );
+  }
+
+  /// Wiadomość na czacie "X zmienił(a) setlistę „abc”" - wysyłana raz po
+  /// serii zmian (kolejność, dodanie, usunięcie piosenek, nazwa), nie po każdej.
+  Future<void> notifySetlistEdited(String teamId, Playlist setlist) {
+    final batch = _db.batch();
+    _addEvent(
+      batch,
+      teamId,
+      MessageType.setlistUpdated,
+      subject: setlist.name,
+      count: setlist.songIds.length,
+      playlistId: setlist.id,
+    );
+    return traced('setlist edited ${setlist.id}', batch.commit);
   }
 
   Future<void> deletePlaylist(String teamId, String playlistId) {
@@ -863,6 +984,9 @@ class Repository {
     return traced('delete ${ref.path}', ref.delete);
   }
 }
+
+/// Biernik: "usunąć / dodano 1 piosenkę", "3 piosenki", "25 piosenek".
+String songsCountAcc(int n) => n == 1 ? '1 piosenkę' : songsCount(n);
 
 /// "1 piosenka", "3 piosenki", "25 piosenek".
 String songsCount(int n) {

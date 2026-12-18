@@ -378,6 +378,7 @@ describe('Wiadomości-zdarzenia', () => {
     await assertSucceeds(setDoc(doc(db('ewa'), 'teams/band/messages/m1'), event('ewa', { type: 'song_added', songId: 's1' })));
     await assertSucceeds(setDoc(doc(db('ewa'), 'teams/band/messages/m2'), event('ewa', { type: 'songs_imported', count: 25 })));
     await assertSucceeds(setDoc(doc(db('ewa'), 'teams/band/messages/m3'), event('ewa', { type: 'setlist', playlistId: 'p1' })));
+    await assertSucceeds(setDoc(doc(db('ewa'), 'teams/band/messages/m4'), event('ewa', { type: 'setlist_updated', playlistId: 'p1' })));
   });
 
   test('nieznany typ i złe typy pól są odrzucane', async () => {
@@ -446,5 +447,45 @@ describe('Zmiana nazwy zespołu i imienia', () => {
   test('każdy członek zmienia swoje imię w zespole', async () => {
     await assertSucceeds(updateDoc(doc(db('ewa'), 'teams/band'), { 'memberNames.ewa': 'Ewelina' }));
     await assertFails(updateDoc(doc(db('ewa'), 'teams/band'), { 'memberNames.ewa': '' }));
+  });
+});
+
+describe('Edycja cudzej setlisty', () => {
+  test('editor zmienia kolejność setlisty utworzonej przez kogoś innego', async () => {
+    await assertSucceeds(setDoc(doc(db('olek'), 'teams/band/playlists/p1'), {
+      ...playlist('olek'), songIds: ['s1', 's2', 's3'],
+    }));
+    await assertSucceeds(updateDoc(doc(db('ewa'), 'teams/band/playlists/p1'), {
+      songIds: ['s3', 's1', 's2'], updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(db('marek'), 'teams/band/playlists/p1'), {
+      songIds: ['s2', 's1', 's3'], updatedAt: serverTimestamp(),
+    }));
+  });
+
+  test('czas dodania piosenki (addedAt) zapisuje się razem z listą', async () => {
+    await assertSucceeds(setDoc(doc(db('olek'), 'teams/band/playlists/p2'), {
+      ...playlist('olek'), songIds: ['s1'],
+    }));
+    await assertSucceeds(updateDoc(doc(db('ewa'), 'teams/band/playlists/p2'), {
+      songIds: ['s1', 's2'], 'addedAt.s2': serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(db('ewa'), 'teams/band/playlists/p2'), {
+      addedAt: 'wczoraj', updatedAt: serverTimestamp(),
+    }));
+  });
+});
+
+describe('Kolor kafelka zespołu', () => {
+  test('owner i editor ustawiają kolor lub gradient, member nie', async () => {
+    await assertSucceeds(updateDoc(doc(db('olek'), 'teams/band'), { colors: [0xFF3F51B5] }));
+    await assertSucceeds(updateDoc(doc(db('ewa'), 'teams/band'), { colors: [0xFF3F51B5, 0xFFE91E63] }));
+    await assertSucceeds(updateDoc(doc(db('ewa'), 'teams/band'), { colors: [] }));
+    await assertFails(updateDoc(doc(db('marek'), 'teams/band'), { colors: [0xFF3F51B5] }));
+  });
+
+  test('najwyżej 2 kolory i tylko liczby', async () => {
+    await assertFails(updateDoc(doc(db('olek'), 'teams/band'), { colors: [1, 2, 3] }));
+    await assertFails(updateDoc(doc(db('olek'), 'teams/band'), { colors: ['red'] }));
   });
 });

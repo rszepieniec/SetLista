@@ -23,6 +23,7 @@ class TeamHomeScreen extends StatefulWidget {
 
 class _TeamHomeScreenState extends State<TeamHomeScreen> {
   var _tab = 0;
+  var _closing = false;
 
   Repository get _repo => widget.repository;
 
@@ -33,12 +34,16 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
       builder: (context, _, _) {
         final team = _repo.team(widget.teamId);
         if (team == null) {
-          // Zespół zniknął (opuszczony, usunięty, ktoś nas usunął) - wracamy.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          });
+          // Zespół zniknął (usunięty, opuszczony, ktoś nas usunął) - wracamy na
+          // ekran startowy, zamykając WSZYSTKIE ekrany tego zespołu (członkowie,
+          // setlisty, piosenki). Samo pop() zamknęłoby tylko ekran na wierzchu,
+          // a ten zostałby z kółkiem ładowania.
+          if (!_closing) {
+            _closing = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+            });
+          }
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );

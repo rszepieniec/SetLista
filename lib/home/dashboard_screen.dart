@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../data/repository.dart';
+import '../color_picker.dart';
 import '../debug_log.dart';
 import '../grammar.dart';
 import '../messages.dart';
@@ -37,6 +38,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late final _personalSongs = _repo.songs(_personalId);
   late final _personalSetlists = _repo.playlists(_personalId);
   late final _lastSeen = _repo.lastSeen();
+  late final _tileColors = _repo.tileColors();
   // Nasłuch ostatniej wiadomości osobno dla każdego zespołu, tworzony raz.
   final _latest = <String, Stream<ChatMessage?>>{};
 
@@ -145,6 +147,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _pickTileColor(
+    String tile,
+    String title,
+    IconData icon,
+    List<Color> current,
+  ) async {
+    final colors = await showTileColorPicker(
+      context,
+      title: title,
+      icon: icon,
+      initial: current,
+    );
+    if (colors == null) return;
+    _repo
+        .setTileColors(tile, colors)
+        .catchError((Object e) => showMessage('Nie udało się zapisać: $e'));
+  }
+
+  Future<void> _pickTeamColor(Team team) async {
+    if (!team.canEdit(_repo.uid)) {
+      showMessage('Kolor zespołu zmieniają właściciel i edytorzy.');
+      return;
+    }
+    final colors = await showTileColorPicker(
+      context,
+      title: 'Kolor: ${team.name}',
+      icon: Icons.groups,
+      initial: team.colors,
+    );
+    if (colors == null) return;
+    _repo
+        .setTeamColors(team, colors)
+        .catchError((Object e) => showMessage('Nie udało się zapisać: $e'));
+  }
+
   Future<void> _chooseTheme() async {
     final mode = await showDialog<ThemeMode>(
       context: context,
@@ -185,7 +222,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final name = FirebaseAuth.instance.currentUser?.displayName ?? '';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('SetLista'),
+        // Logo + nazwa; "powered by Grupka" jest na dole po prawej.
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [AppLogo(size: 32), SizedBox(width: 10), Text('SetLista')],
+        ),
         actions: [
           PopupMenuButton<void>(
             tooltip: 'Konto',
@@ -243,107 +284,147 @@ class _DashboardScreenState extends State<DashboardScreen> {
             for (final t in teams)
               if (!t.personal) t,
           ];
-          return StreamBuilder<Map<String, DateTime>>(
-            stream: _lastSeen,
-            builder: (context, seenSnapshot) {
-              final seen = seenSnapshot.data ?? const {};
-              return CustomScrollView(
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    sliver: SliverGrid.count(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 1.1,
-                      children: [
-                        StreamBuilder<List<Song>>(
-                          stream: _personalSongs,
-                          builder: (context, s) => _Tile(
-                            icon: Icons.library_music,
-                            title: 'Mój śpiewnik',
-                            subtitle: s.hasData
-                                ? songsCount(s.data!.length)
-                                : 'Twoje piosenki',
-                            onTap: () =>
-                                _push(SongbookScreen(repository: _repo)),
-                          ),
-                        ),
-                        StreamBuilder<List<Playlist>>(
-                          stream: _personalSetlists,
-                          builder: (context, s) => _Tile(
-                            icon: Icons.queue_music,
-                            title: 'Moje setlisty',
-                            subtitle: s.hasData
-                                ? _setlistsCount(s.data!.length)
-                                : 'Kolejność na mszę i próbę',
-                            tone: _Tone.tertiary,
-                            onTap: () =>
-                                _push(SetlistsScreen(repository: _repo)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
-                      child: Text(
-                        'Zespoły',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      0,
-                      16,
-                      MediaQuery.paddingOf(context).bottom + 24,
-                    ),
-                    sliver: SliverGrid.count(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 1.1,
-                      children: [
-                        for (final team in bands)
-                          StreamBuilder<ChatMessage?>(
-                            stream: _latest[team.id] ??= _repo.latestMessage(
-                              team.id,
+          return StreamBuilder<Map<String, List<Color>>>(
+            stream: _tileColors,
+            builder: (context, colorsSnapshot) {
+              final tileColors = colorsSnapshot.data ?? const {};
+              return StreamBuilder<Map<String, DateTime>>(
+                stream: _lastSeen,
+                builder: (context, seenSnapshot) {
+                  final seen = seenSnapshot.data ?? const {};
+                  return CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        // Na telefonie 2 kolumny, na szerszym ekranie więcej
+                        // (kafelki nie rosną bez końca).
+                        sliver: SliverGrid.extent(
+                          maxCrossAxisExtent: 260,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 1.1,
+                          children: [
+                            StreamBuilder<List<Song>>(
+                              stream: _personalSongs,
+                              builder: (context, s) => _Tile(
+                                icon: Icons.library_music,
+                                title: 'Mój śpiewnik',
+                                subtitle: s.hasData
+                                    ? songsCount(s.data!.length)
+                                    : 'Twoje piosenki',
+                                colors: tileColors['songbook'] ?? const [],
+                                onLongPress: () => _pickTileColor(
+                                  'songbook',
+                                  'Kolor: Mój śpiewnik',
+                                  Icons.library_music,
+                                  tileColors['songbook'] ?? const [],
+                                ),
+                                onTap: () =>
+                                    _push(SongbookScreen(repository: _repo)),
+                              ),
                             ),
-                            builder: (context, s) {
-                              final last = s.data;
-                              return _Tile(
-                                icon: Icons.groups,
-                                title: team.name,
-                                subtitle: last == null
-                                    ? _membersCount(team.memberIds.length)
-                                    : _preview(last),
-                                unread: _isUnread(last, seen[team.id]),
-                                tone: _Tone.secondary,
-                                onTap: () => _openTeam(team.id),
-                              );
-                            },
+                            StreamBuilder<List<Playlist>>(
+                              stream: _personalSetlists,
+                              builder: (context, s) => _Tile(
+                                icon: Icons.queue_music,
+                                title: 'Moje setlisty',
+                                subtitle: s.hasData
+                                    ? _setlistsCount(s.data!.length)
+                                    : 'Kolejność na mszę i próbę',
+                                tone: _Tone.tertiary,
+                                colors: tileColors['setlists'] ?? const [],
+                                onLongPress: () => _pickTileColor(
+                                  'setlists',
+                                  'Kolor: Moje setlisty',
+                                  Icons.queue_music,
+                                  tileColors['setlists'] ?? const [],
+                                ),
+                                onTap: () =>
+                                    _push(SetlistsScreen(repository: _repo)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                          child: Text(
+                            'Zespoły',
+                            style: Theme.of(context).textTheme.titleMedium,
                           ),
-                        _Tile(
-                          icon: Icons.group_add_outlined,
-                          title: 'Nowy zespół',
-                          subtitle: 'Załóż i zaproś innych',
-                          outlined: true,
-                          onTap: _createTeam,
                         ),
-                        _Tile(
-                          icon: Icons.vpn_key_outlined,
-                          title: 'Dołącz kodem',
-                          subtitle: 'Masz kod zaproszenia?',
-                          outlined: true,
-                          onTap: _joinTeam,
+                      ),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        // Na telefonie 2 kolumny, na szerszym ekranie więcej
+                        // (kafelki nie rosną bez końca).
+                        sliver: SliverGrid.extent(
+                          maxCrossAxisExtent: 260,
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 1.1,
+                          children: [
+                            for (final team in bands)
+                              StreamBuilder<ChatMessage?>(
+                                // Klucz: po usunięciu/dodaniu zespołu kafelki
+                                // się przesuwają - bez niego kafelek pokazałby
+                                // ostatnią wiadomość sąsiedniego zespołu.
+                                key: ValueKey(team.id),
+                                stream: _latest[team.id] ??= _repo
+                                    .latestMessage(team.id),
+                                builder: (context, s) {
+                                  final last = s.data;
+                                  return _Tile(
+                                    icon: Icons.groups,
+                                    title: team.name,
+                                    subtitle: last == null
+                                        ? _membersCount(team.memberIds.length)
+                                        : _preview(last),
+                                    unread: _isUnread(last, seen[team.id]),
+                                    tone: _Tone.secondary,
+                                    colors: team.colors,
+                                    onLongPress: () => _pickTeamColor(team),
+                                    onTap: () => _openTeam(team.id),
+                                  );
+                                },
+                              ),
+                            _Tile(
+                              icon: Icons.group_add_outlined,
+                              title: 'Nowy zespół',
+                              subtitle: 'Załóż i zaproś innych',
+                              outlined: true,
+                              onTap: _createTeam,
+                            ),
+                            _Tile(
+                              icon: Icons.vpn_key_outlined,
+                              title: 'Dołącz kodem',
+                              subtitle: 'Masz kod zaproszenia?',
+                              outlined: true,
+                              onTap: _joinTeam,
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-                ],
+                      ),
+                      // Stopka na dole ekranu (albo pod kafelkami, gdy jest ich dużo).
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Align(
+                          alignment: Alignment.bottomRight,
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              8,
+                              16,
+                              MediaQuery.paddingOf(context).bottom + 12,
+                            ),
+                            child: const PoweredByGrupka(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               );
             },
           );
@@ -395,12 +476,20 @@ class _Tile extends StatelessWidget {
     this.tone = _Tone.primary,
     this.unread = false,
     this.outlined = false,
+    this.colors = const [],
+    this.onLongPress,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+
+  /// Przytrzymanie - wybór koloru kafelka.
+  final VoidCallback? onLongPress;
+
+  /// Własny kolor albo gradient (pusty = kolor z motywu).
+  final List<Color> colors;
   final _Tone tone;
   final bool unread;
   final bool outlined;
@@ -409,7 +498,8 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final (background, foreground) = switch (tone) {
+    final custom = this.colors.isNotEmpty && !outlined;
+    final (themeBackground, themeForeground) = switch (tone) {
       _Tone.primary => (colors.primaryContainer, colors.onPrimaryContainer),
       _Tone.secondary => (
         colors.secondaryContainer,
@@ -417,6 +507,8 @@ class _Tile extends StatelessWidget {
       ),
       _Tone.tertiary => (colors.tertiaryContainer, colors.onTertiaryContainer),
     };
+    final background = themeBackground;
+    final foreground = custom ? tileForeground(this.colors) : themeForeground;
 
     final content = Padding(
       padding: const EdgeInsets.all(16),
@@ -461,17 +553,22 @@ class _Tile extends StatelessWidget {
       ),
     );
 
-    return outlined
-        ? Card.outlined(
-            margin: EdgeInsets.zero,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(onTap: onTap, child: content),
-          )
-        : Card.filled(
-            margin: EdgeInsets.zero,
-            color: background,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(onTap: onTap, child: content),
-          );
+    final ink = InkWell(onTap: onTap, onLongPress: onLongPress, child: content);
+    if (outlined) {
+      return Card.outlined(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: ink,
+      );
+    }
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      color: background,
+      clipBehavior: Clip.antiAlias,
+      // Własny kolor/gradient pod efektem dotknięcia (Ink, nie Container).
+      child: custom
+          ? Ink(decoration: tileDecoration(this.colors), child: ink)
+          : ink,
+    );
   }
 }

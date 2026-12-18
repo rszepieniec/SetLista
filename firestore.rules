@@ -4,12 +4,14 @@ rules_version = '2';
 //   users/{uid}                          profil (nazwa, e-mail), lastSeen {teamId: czas}
 //   presence/{uid}                       online, lastActive - kto ma otwartą aplikację
 //   invites/{kod}                        teamId, teamName, createdBy, createdAt, expiresAt
-//   teams/{teamId}                       name, ownerId, personal, roles {uid: rola},
+//   teams/{teamId}                       name, colors? [ARGB] (1 kolor albo 2 = gradient),
+//                                        ownerId, personal, roles {uid: rola},
 //                                        memberIds [uid], memberNames {uid: imię}, createdAt
 //     joins/{uid}                        kod, którym ktoś dołączył (do sprawdzenia w regułach)
 //     songs/{songId}                     title, author, lyrics, updatedAt, updatedBy
 //       revisions/{revisionId}           poprzednie wersje piosenki
-//     playlists/{playlistId}             name, date, songIds, createdBy, createdAt, updatedAt
+//     playlists/{playlistId}             name, date, songIds, createdBy, createdAt, updatedAt,
+//                                        addedAt? {songId: czas dodania}
 //       comments/{commentId}             text, authorId, authorName, createdAt
 //     messages/{messageId}               text, authorId, authorName, createdAt, type,
 //                                        authorForm?, subject?, playlistId?, songId?, count?
@@ -29,6 +31,14 @@ service cloud.firestore {
 
     function validName(name, maxLength) {
       return name is string && name.size() > 0 && name.size() <= maxLength;
+    }
+
+    // Kolor kafelka: brak (domyślny), 1 kolor albo 2 kolory gradientu (ARGB).
+    function validColors(data) {
+      return !('colors' in data)
+        || (data.colors is list && data.colors.size() <= 2
+          && (data.colors.size() < 1 || data.colors[0] is int)
+          && (data.colors.size() < 2 || data.colors[1] is int));
     }
 
     match /users/{userId} {
@@ -92,7 +102,8 @@ service cloud.firestore {
 
       function validNewTeam() {
         let t = request.resource.data;
-        return t.keys().hasOnly(['name', 'ownerId', 'personal', 'roles', 'memberIds', 'memberNames', 'createdAt'])
+        return t.keys().hasOnly(['name', 'colors', 'ownerId', 'personal', 'roles', 'memberIds', 'memberNames', 'createdAt'])
+          && validColors(t)
           && validName(t.name, 80)
           && t.ownerId == uid()
           && t.memberIds == [uid()]
@@ -137,8 +148,9 @@ service cloud.firestore {
       function isOwnerUpdate() {
         let t = request.resource.data;
         return resource.data.roles.get(uid(), null) == 'owner'
-          && t.diff(resource.data).affectedKeys().hasOnly(['name', 'roles', 'memberIds', 'memberNames'])
+          && t.diff(resource.data).affectedKeys().hasOnly(['name', 'colors', 'roles', 'memberIds', 'memberNames'])
           && validName(t.name, 80)
+          && validColors(t)
           && t.roles[uid()] == 'owner'
           && t.roles.values().hasOnly(['owner', 'editor', 'member'])
           && resource.data.roles.keys().hasAll(t.roles.keys())
@@ -147,11 +159,12 @@ service cloud.firestore {
           && t.roles.keys().hasAll(t.memberIds);
       }
 
-      // Edytor może zmienić nazwę zespołu (właściciel - w isOwnerUpdate).
+      // Edytor może zmienić nazwę i kolor zespołu (właściciel - w isOwnerUpdate).
       function isEditorRename() {
         return resource.data.roles.get(uid(), null) == 'editor'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-          && validName(request.resource.data.name, 80);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'colors'])
+          && validName(request.resource.data.name, 80)
+          && validColors(request.resource.data);
       }
 
       // Członek może ustawić swoje imię widoczne w zespole.
@@ -223,7 +236,8 @@ service cloud.firestore {
       match /playlists/{playlistId} {
         function validPlaylist() {
           let p = request.resource.data;
-          return p.keys().hasOnly(['name', 'date', 'songIds', 'createdBy', 'createdAt', 'updatedAt'])
+          return p.keys().hasOnly(['name', 'date', 'songIds', 'createdBy', 'createdAt', 'updatedAt', 'addedAt'])
+            && (!('addedAt' in p) || (p.addedAt is map && p.addedAt.size() <= 300))
             && validName(p.name, 100)
             && (p.get('date', null) == null || p.date is timestamp)
             && p.songIds is list && p.songIds.size() <= 300
@@ -250,7 +264,7 @@ service cloud.firestore {
             && m.authorId == uid()
             && m.authorName is string && m.authorName.size() <= 80
             && m.createdAt == request.time
-            && m.get('type', 'text') in ['text', 'setlist', 'song_added', 'song_updated', 'songs_imported', 'comment', 'joined', 'left', 'team_created', 'team_renamed']
+            && m.get('type', 'text') in ['text', 'setlist', 'song_added', 'song_updated', 'songs_imported', 'comment', 'joined', 'left', 'team_created', 'team_renamed', 'setlist_updated']
             && m.get('authorForm', 'n') in ['m', 'f', 'n']
             && (m.get('subject', null) == null || (m.subject is string && m.subject.size() <= 300))
             && (m.get('playlistId', null) == null || m.playlistId is string)

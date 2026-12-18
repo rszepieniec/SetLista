@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../color_picker.dart';
 import '../data/repository.dart';
 import '../import/add_songs.dart';
+import '../messages.dart';
+import '../preferences.dart';
 import '../song.dart';
 import '../song_list_screen.dart';
 import '../song_screen.dart';
+import '../song_sort.dart';
 import '../widgets.dart';
 import 'all_songs.dart';
 
@@ -28,7 +32,56 @@ class _SongbookScreenState extends State<SongbookScreen> {
   _Filter _filter;
   String _query = '';
 
+  /// Tryb zaznaczania (przytrzymanie): id zaznaczonych MOICH piosenek,
+  /// null = wyłączony. Usuwanie stąd nigdy nie rusza śpiewników zespołów.
+  Set<String>? _selection;
+
   Repository get _repo => widget.repository;
+
+  bool _isMine(SongEntry e) => e.teamId == _all.personalId;
+
+  void _toggle(SongEntry entry) {
+    if (!_isMine(entry)) {
+      showMessage(
+        '„${entry.song.title}” jest tylko w zespole - usuniesz ją '
+        'w śpiewniku zespołu.',
+      );
+      return;
+    }
+    setState(() {
+      final selection = _selection ??= {};
+      if (!selection.remove(entry.song.id)) selection.add(entry.song.id);
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    final songs = [
+      for (final s in _all.personalSongs)
+        if (_selection!.contains(s.id)) s,
+    ];
+    final ok = await confirm(
+      context,
+      title: 'Usunąć ${songsCountAcc(songs.length)}?',
+      message:
+          '${songs.length == 1 ? 'Zniknie' : 'Znikną'} z Mojego śpiewnika '
+          'i Twoich setlist. Kopie w śpiewnikach zespołów zostaną.',
+      confirmLabel: 'Usuń',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await runWithProgress(
+        context,
+        title: 'Usuwanie piosenek…',
+        task: (report) =>
+            _repo.deleteSongs(_all.personalId, songs, onProgress: report),
+      );
+      if (mounted) setState(() => _selection = null);
+      showMessage('Usunięto ${songsCountAcc(songs.length)} z Mojego śpiewnika');
+    } catch (e) {
+      showMessage('Nie udało się usunąć: $e');
+    }
+  }
 
   @override
   void dispose() {
@@ -54,11 +107,20 @@ class _SongbookScreenState extends State<SongbookScreen> {
       ];
     }
     final q = foldPolish(_query.trim());
-    if (q.isEmpty) return source;
-    return [
-      for (final e in source)
-        if (e.song.searchKey.contains(q)) e,
-    ];
+    final found = q.isEmpty
+        ? source
+        : [
+            for (final e in source)
+              if (e.song.searchKey.contains(q)) e,
+          ];
+    return sortSongs(
+      found,
+      songSort.value,
+      songOf: (e) => e.song,
+      setlistTimes: songSort.value == SongSort.lastInSetlist
+          ? _all.setlistTimes(onlyTeam: _filter)
+          : const {},
+    );
   }
 
   void _add() {
@@ -81,6 +143,8 @@ class _SongbookScreenState extends State<SongbookScreen> {
             for (final e in entries) (teamId: e.teamId, songId: e.song.id),
           ],
           initialIndex: index,
+          // Z Mojego śpiewnika usuwa się tylko moje kopie, nie piosenki zespołów.
+          onlyMine: true,
         ),
       ),
     );
@@ -99,16 +163,27 @@ class _SongbookScreenState extends State<SongbookScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _all,
+      listenable: Listenable.merge([_all, songSort, songViews]),
       builder: (context, _) {
         final teams = [
           for (final t in _repo.teams.value)
             if (!t.personal) t,
         ];
         final entries = _visible();
-        return Scaffold(
-          appBar: AppBar(title: const Text('Mój śpiewnik')),
-          floatingActionButton: _all.entries.isNotEmpty
+        final selection = _selection;
+        final scaffold = Scaffold(
+          appBar: AppBar(
+            title: const Text('Mój śpiewnik'),
+            actions: [
+              TileColorButton(
+                repository: _repo,
+                tile: 'songbook',
+                title: 'Kolor: Mój śpiewnik',
+                icon: Icons.library_music,
+              ),
+            ],
+          ),
+          floatingActionButton: _all.entries.isNotEmpty && selection == null
               ? FloatingActionButton.extended(
                   onPressed: _add,
                   icon: const Icon(Icons.add),
@@ -133,15 +208,29 @@ class _SongbookScreenState extends State<SongbookScreen> {
                 )
               : Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: SearchBar(
-                        hintText: 'Szukaj tytułu lub tekstu',
-                        leading: const Icon(Icons.search),
-                        elevation: const WidgetStatePropertyAll(0),
-                        onChanged: (value) => setState(() => _query = value),
+                    if (selection != null)
+                      SelectionBar(
+                        count: selection.length,
+                        hint: 'Usuwa tylko z Mojego śpiewnika',
+                        onClose: () => setState(() => _selection = null),
+                        onSelectAll: () => setState(
+                          () => _selection = {
+                            for (final e in entries)
+                              if (_isMine(e)) e.song.id,
+                          },
+                        ),
+                        onDelete: _deleteSelected,
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        child: SearchBar(
+                          hintText: 'Szukaj tytułu lub tekstu',
+                          leading: const Icon(Icons.search),
+                          elevation: const WidgetStatePropertyAll(0),
+                          onChanged: (value) => setState(() => _query = value),
+                        ),
                       ),
-                    ),
                     if (teams.isNotEmpty)
                       SizedBox(
                         height: 48,
@@ -170,18 +259,22 @@ class _SongbookScreenState extends State<SongbookScreen> {
                         ),
                       ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          songsCount(entries.length),
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
-                        ),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 12, 0),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              songsCount(entries.length),
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ),
+                          const SongSortButton(),
+                        ],
                       ),
                     ),
                     Expanded(
@@ -205,13 +298,32 @@ class _SongbookScreenState extends State<SongbookScreen> {
                                   labels: _filter == null
                                       ? _labels(entries[i])
                                       : const [],
-                                  onTap: () => _open(entries, i),
+                                  selected: selection?.contains(
+                                    entries[i].song.id,
+                                  ),
+                                  // Piosenek tylko z zespołów nie da się tu usunąć.
+                                  enabled:
+                                      selection == null || _isMine(entries[i]),
+                                  onTap: selection != null
+                                      ? () => _toggle(entries[i])
+                                      : () => _open(entries, i),
+                                  onLongPress: selection == null
+                                      ? () => _toggle(entries[i])
+                                      : null,
                                 ),
                               ),
                             ),
                     ),
                   ],
                 ),
+        );
+        // "Wstecz" najpierw kończy zaznaczanie, a dopiero potem zamyka ekran.
+        return PopScope(
+          canPop: selection == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setState(() => _selection = null);
+          },
+          child: scaffold,
         );
       },
     );

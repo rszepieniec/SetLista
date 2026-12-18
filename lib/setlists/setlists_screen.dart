@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../color_picker.dart';
 import '../data/repository.dart';
 import '../messages.dart';
 import '../models.dart';
@@ -35,7 +36,17 @@ class _SetlistsScreenState extends State<SetlistsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Moje setlisty')),
+      appBar: AppBar(
+        title: const Text('Moje setlisty'),
+        actions: [
+          TileColorButton(
+            repository: _repo,
+            tile: 'setlists',
+            title: 'Kolor: Moje setlisty',
+            icon: Icons.queue_music,
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _create,
         icon: const Icon(Icons.playlist_add),

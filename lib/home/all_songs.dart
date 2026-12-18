@@ -6,6 +6,7 @@ import '../data/repository.dart';
 import '../debug_log.dart';
 import '../models.dart';
 import '../song.dart';
+import '../song_sort.dart' as sorting;
 
 /// Piosenka na scalonej liście "Mój śpiewnik".
 class SongEntry {
@@ -32,6 +33,8 @@ class AllSongs extends ChangeNotifier {
   final Repository _repo;
   final _subscriptions = <String, StreamSubscription<List<Song>>>{};
   final _songs = <String, List<Song>>{};
+  final _setlistSubscriptions = <String, StreamSubscription<List<Playlist>>>{};
+  final _setlists = <String, List<Playlist>>{};
 
   List<SongEntry> entries = const [];
 
@@ -51,10 +54,19 @@ class AllSongs extends ChangeNotifier {
         _songs[id] = songs;
         _rebuild();
       }, onError: (Object e) => logFirebase('songs $id: ${describeError(e)}'));
+      _setlistSubscriptions[id] = _repo.playlists(id).listen(
+        (setlists) {
+          _setlists[id] = setlists;
+          notifyListeners();
+        },
+        onError: (Object e) => logFirebase('setlists $id: ${describeError(e)}'),
+      );
     }
     for (final id in _subscriptions.keys.toSet().difference(ids)) {
       _subscriptions.remove(id)?.cancel();
+      _setlistSubscriptions.remove(id)?.cancel();
       _songs.remove(id);
+      _setlists.remove(id);
     }
     _rebuild();
   }
@@ -93,10 +105,30 @@ class AllSongs extends ChangeNotifier {
 
   Team? team(String id) => _repo.team(id);
 
+  /// Kiedy (po tytule) piosenkę ostatnio dodano do setlisty - we wszystkich
+  /// śpiewnikach albo tylko w [onlyTeam].
+  Map<String, DateTime> setlistTimes({String? onlyTeam}) {
+    final times = <String, DateTime>{};
+    for (final MapEntry(key: teamId, value: setlists) in _setlists.entries) {
+      if (onlyTeam != null && teamId != onlyTeam) continue;
+      final teamTimes = sorting.setlistTimes(setlists, {
+        for (final s in songsOf(teamId)) s.id: s.title,
+      });
+      for (final MapEntry(:key, :value) in teamTimes.entries) {
+        final current = times[key];
+        if (current == null || value.isAfter(current)) times[key] = value;
+      }
+    }
+    return times;
+  }
+
   @override
   void dispose() {
     _repo.teams.removeListener(_syncTeams);
-    for (final s in _subscriptions.values) {
+    for (final s in [
+      ..._subscriptions.values,
+      ..._setlistSubscriptions.values,
+    ]) {
       s.cancel();
     }
     super.dispose();

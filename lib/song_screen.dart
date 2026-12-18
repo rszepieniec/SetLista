@@ -28,6 +28,7 @@ class SongScreen extends StatefulWidget {
     required this.songs,
     required this.initialIndex,
     this.openComments = false,
+    this.onlyMine = false,
   });
 
   /// Wszystkie piosenki z jednego śpiewnika.
@@ -38,6 +39,7 @@ class SongScreen extends StatefulWidget {
     required List<String> songIds,
     required this.initialIndex,
     this.openComments = false,
+    this.onlyMine = false,
   }) : songs = [for (final id in songIds) (teamId: teamId, songId: id)];
 
   final Repository repository;
@@ -46,6 +48,10 @@ class SongScreen extends StatefulWidget {
 
   /// Od razu pokaż komentarze (wejście z wiadomości o komentarzu na czacie).
   final bool openComments;
+
+  /// Otwarte z Mojego śpiewnika: usuwać i przenosić można tylko moje kopie,
+  /// piosenki ze śpiewników zespołów zostają nietknięte.
+  final bool onlyMine;
 
   @override
   State<SongScreen> createState() => _SongScreenState();
@@ -60,6 +66,8 @@ class _SongScreenState extends State<SongScreen> {
   // Nasłuch komentarzy osobno dla każdej piosenki, tworzony raz.
   final _commentStreams = <String, Stream<List<SongComment>>>{};
   var _openedComments = false;
+  // Piosenki (indeksy) już zapisane jako oglądane podczas tej wizyty.
+  final _viewed = <int>{};
 
   Repository get _repo => widget.repository;
   SongRef get _ref => widget.songs[_index];
@@ -73,17 +81,25 @@ class _SongScreenState extends State<SongScreen> {
     super.initState();
     for (final teamId in {for (final r in widget.songs) r.teamId}) {
       _subscriptions.add(
-        _repo
-            .songs(teamId)
-            .listen(
-              (songs) => setState(
-                () => _songsByTeam[teamId] = {for (final s in songs) s.id: s},
-              ),
-              onError: (Object e) =>
-                  logFirebase('songs $teamId: ${describeError(e)}'),
-            ),
+        _repo.songs(teamId).listen(
+          (songs) {
+            setState(
+              () => _songsByTeam[teamId] = {for (final s in songs) s.id: s},
+            );
+            _recordView();
+          },
+          onError: (Object e) =>
+              logFirebase('songs $teamId: ${describeError(e)}'),
+        ),
       );
     }
+  }
+
+  /// Do sortowania "ostatnio oglądane" (pamiętane na tym urządzeniu).
+  void _recordView() {
+    final song = _songAt(_ref);
+    if (song == null || !_viewed.add(_index)) return;
+    recordSongView(Repository.titleKey(song.title));
   }
 
   @override
@@ -196,6 +212,10 @@ class _SongScreenState extends State<SongScreen> {
     final ref = _ref;
     final current = _songAt(ref);
     final canEdit = _repo.canEdit(ref.teamId);
+    final canRemove =
+        canEdit &&
+        (!widget.onlyMine ||
+            ref.teamId == Repository.personalTeamId(_repo.uid));
     if (widget.openComments && !_openedComments && current != null) {
       _openedComments = true;
       WidgetsBinding.instance.addPostFrameCallback(
@@ -255,7 +275,7 @@ class _SongScreenState extends State<SongScreen> {
                   title: Text('Kopiuj do…'),
                 ),
               ),
-              if (canEdit) ...[
+              if (canRemove) ...[
                 PopupMenuItem(
                   onTap: () => _copyTo(ref, current!, move: true),
                   child: const ListTile(
@@ -282,7 +302,10 @@ class _SongScreenState extends State<SongScreen> {
           : PageView.builder(
               controller: _pageController,
               itemCount: widget.songs.length,
-              onPageChanged: (i) => setState(() => _index = i),
+              onPageChanged: (i) {
+                setState(() => _index = i);
+                _recordView();
+              },
               itemBuilder: (context, i) {
                 final pageRef = widget.songs[i];
                 final song = _songAt(pageRef);

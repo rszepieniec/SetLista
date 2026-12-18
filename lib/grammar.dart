@@ -33,6 +33,9 @@ String describeEvent(ChatMessage m, {required bool mine}) {
     MessageType.setlist =>
       '${v('udostępnił')} setlistę „$subject”'
           '${count == null ? '' : ' (${songsCount(count)})'}',
+    MessageType.setlistUpdated =>
+      '${v('zmienił')} setlistę „$subject”'
+          '${count == null ? '' : ' (${songsCount(count)})'}',
     MessageType.songAdded => '${v('dodał')} piosenkę „$subject”',
     MessageType.songUpdated => '${v('zmienił')} piosenkę „$subject”',
     MessageType.songsImported =>

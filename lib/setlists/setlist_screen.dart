@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/repository.dart';
@@ -38,9 +40,49 @@ class _SetlistScreenState extends State<SetlistScreen> {
   bool get _canEdit => _repo.canEdit(widget.teamId);
   bool get _isPersonal => widget.teamId == Repository.personalTeamId(_repo.uid);
 
+  // Wiadomość "X zmienił(a) setlistę" idzie na czat raz po serii zmian:
+  // po zamknięciu ekranu albo po 90 s bez kolejnych zmian.
+  Playlist? _latest;
+  var _edited = false;
+  Timer? _noticeTimer;
+
+  @override
+  void dispose() {
+    _noticeTimer?.cancel();
+    _sendEditNotice();
+    super.dispose();
+  }
+
+  void _markEdited() {
+    _edited = true;
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(const Duration(seconds: 90), _sendEditNotice);
+  }
+
+  void _sendEditNotice() {
+    final setlist = _latest;
+    if (!_edited || setlist == null || _isPersonal) return;
+    _edited = false;
+    // Świeżo utworzona przeze mnie setlista - uzupełnianie piosenek to jeszcze
+    // nie "zmiana"; na czacie jest już wiadomość o jej udostępnieniu.
+    final created = setlist.createdAt;
+    final fresh =
+        setlist.createdBy == _repo.uid &&
+        (created == null ||
+            DateTime.now().difference(created) < const Duration(minutes: 15));
+    if (fresh) return;
+    _repo.notifySetlistEdited(widget.teamId, setlist).catchError((Object _) {});
+  }
+
   void _setSongs(List<String> songIds) {
+    _markEdited();
     _repo
-        .updatePlaylist(widget.teamId, widget.setlistId, songIds: songIds)
+        .updatePlaylist(
+          widget.teamId,
+          widget.setlistId,
+          songIds: songIds,
+          previousSongIds: _latest?.songIds,
+        )
         .catchError((Object e) => showMessage('Nie udało się zapisać: $e'));
   }
 
@@ -121,7 +163,7 @@ class _SetlistScreenState extends State<SetlistScreen> {
       ]);
       if (foreign.isNotEmpty) {
         showMessage(
-          'Dodano ${songsCount(foreign.length)} do $target i do setlisty',
+          'Dodano ${songsCountAcc(foreign.length)} do $target i do setlisty',
         );
       }
     } catch (e) {
@@ -171,6 +213,7 @@ class _SetlistScreenState extends State<SetlistScreen> {
           clearDate: details.date == null,
         )
         .catchError((Object e) => showMessage('Nie udało się zapisać: $e'));
+    _markEdited();
   }
 
   Future<void> _delete(Playlist setlist) async {
@@ -210,7 +253,7 @@ class _SetlistScreenState extends State<SetlistScreen> {
       final copied = await _repo.sharePlaylist(setlist, songsById, target);
       showMessage(
         'Udostępniono w „${target.name}”'
-        '${copied > 0 ? ' (skopiowano ${songsCount(copied)})' : ''}',
+        '${copied > 0 ? ' (skopiowano ${songsCountAcc(copied)})' : ''}',
       );
     } catch (e) {
       showMessage('Nie udało się udostępnić: $e');
@@ -277,6 +320,7 @@ class _SetlistScreenState extends State<SetlistScreen> {
   }
 
   Widget _buildSetlist(Playlist setlist, List<Song> songs) {
+    _latest = setlist;
     final songsById = {for (final s in songs) s.id: s};
     // Piosenki usunięte ze śpiewnika pomijamy przy przewijaniu tekstów.
     final existingIds = [

@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 
 import 'data/repository.dart';
 import 'import/add_songs.dart';
+import 'messages.dart';
 import 'models.dart';
+import 'preferences.dart';
 import 'song.dart';
 import 'song_screen.dart';
+import 'song_sort.dart';
 import 'widgets.dart';
 
 /// Zakładka "Piosenki" na ekranie głównym: lista z wyszukiwarką.
@@ -25,11 +28,57 @@ class SongListScreen extends StatefulWidget {
 
 class _SongListScreenState extends State<SongListScreen> {
   late Stream<List<Song>> _songs = widget.repository.songs(widget.team.id);
+  late final _setlists = widget.repository.playlists(widget.team.id);
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   String _query = '';
 
+  /// Tryb zaznaczania (przytrzymanie piosenki): id zaznaczonych, null = wyłączony.
+  Set<String>? _selection;
+
   bool get _canEdit => widget.team.canEdit(widget.repository.uid);
+
+  void _toggle(Song song) {
+    setState(() {
+      final selection = _selection ??= {};
+      if (!selection.remove(song.id)) selection.add(song.id);
+    });
+  }
+
+  Future<void> _deleteSelected(List<Song> all) async {
+    final songs = [
+      for (final s in all)
+        if (_selection!.contains(s.id)) s,
+    ];
+    final where = widget.team.personal
+        ? 'z Mojego śpiewnika'
+        : 'ze śpiewnika „${widget.team.name}”';
+    final ok = await confirm(
+      context,
+      title: 'Usunąć ${songsCountAcc(songs.length)}?',
+      message:
+          '${songs.length == 1 ? 'Zniknie' : 'Znikną'} $where i z jego setlist. '
+          'Ostatnie wersje zostaną w historii.',
+      confirmLabel: 'Usuń',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await runWithProgress(
+        context,
+        title: 'Usuwanie piosenek…',
+        task: (report) => widget.repository.deleteSongs(
+          widget.team.id,
+          songs,
+          onProgress: report,
+        ),
+      );
+      if (mounted) setState(() => _selection = null);
+      showMessage('Usunięto ${songsCountAcc(songs.length)}');
+    } catch (e) {
+      showMessage('Nie udało się usunąć: $e');
+    }
+  }
 
   @override
   void dispose() {
@@ -38,10 +87,19 @@ class _SongListScreenState extends State<SongListScreen> {
     super.dispose();
   }
 
-  List<Song> _filter(List<Song> songs) {
+  List<Song> _filter(List<Song> songs, List<Playlist> setlists) {
     final q = foldPolish(_query.trim());
-    if (q.isEmpty) return songs;
-    return songs.where((s) => s.searchKey.contains(q)).toList();
+    final found = q.isEmpty
+        ? songs
+        : songs.where((s) => s.searchKey.contains(q)).toList();
+    return sortSongs(
+      found,
+      songSort.value,
+      songOf: (s) => s,
+      setlistTimes: songSort.value == SongSort.lastInSetlist
+          ? setlistTimes(setlists, {for (final s in songs) s.id: s.title})
+          : const {},
+    );
   }
 
   void _retry() {
@@ -76,11 +134,11 @@ class _SongListScreenState extends State<SongListScreen> {
       stream: _songs,
       builder: (context, snapshot) {
         final hasSongs = snapshot.data?.isNotEmpty ?? false;
-        return Scaffold(
+        final scaffold = Scaffold(
           // Klawiaturę obsługuje Scaffold ekranu głównego.
           resizeToAvoidBottomInset: false,
           // Przy pustym śpiewniku przycisk jest na środku ekranu - drugi byłby zbędny.
-          floatingActionButton: hasSongs && _canEdit
+          floatingActionButton: hasSongs && _canEdit && _selection == null
               ? FloatingActionButton.extended(
                   heroTag: 'add-song',
                   onPressed: () => _addSongs(snapshot.data!),
@@ -88,13 +146,32 @@ class _SongListScreenState extends State<SongListScreen> {
                   label: const Text('Dodaj'),
                 )
               : null,
-          body: _buildBody(snapshot),
+          // Sortowanie zależy od wybranej kolejności, oglądania i setlist.
+          body: ListenableBuilder(
+            listenable: Listenable.merge([songSort, songViews]),
+            builder: (context, _) => StreamBuilder<List<Playlist>>(
+              stream: _setlists,
+              builder: (context, setlists) =>
+                  _buildBody(snapshot, setlists.data ?? const []),
+            ),
+          ),
+        );
+        // "Wstecz" najpierw kończy zaznaczanie, a dopiero potem zamyka ekran.
+        return PopScope(
+          canPop: _selection == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setState(() => _selection = null);
+          },
+          child: scaffold,
         );
       },
     );
   }
 
-  Widget _buildBody(AsyncSnapshot<List<Song>> snapshot) {
+  Widget _buildBody(
+    AsyncSnapshot<List<Song>> snapshot,
+    List<Playlist> setlists,
+  ) {
     if (snapshot.hasError) {
       return InfoState(
         icon: Icons.cloud_off_outlined,
@@ -136,40 +213,54 @@ class _SongListScreenState extends State<SongListScreen> {
       );
     }
 
-    final songs = _filter(snapshot.data!);
+    final songs = _filter(snapshot.data!, setlists);
+    final selection = _selection;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: SearchBar(
-            controller: _searchController,
-            hintText: 'Szukaj tytułu lub tekstu',
-            leading: const Icon(Icons.search),
-            trailing: [
-              if (_query.isNotEmpty)
-                IconButton(
-                  tooltip: 'Wyczyść',
-                  icon: const Icon(Icons.close),
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _query = '');
-                  },
-                ),
-            ],
-            onChanged: (value) => setState(() => _query = value),
-            elevation: const WidgetStatePropertyAll(0),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              songsCount(songs.length),
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+        if (selection != null)
+          SelectionBar(
+            count: selection.length,
+            onClose: () => setState(() => _selection = null),
+            onSelectAll: () =>
+                setState(() => _selection = {for (final s in songs) s.id}),
+            onDelete: () => _deleteSelected(snapshot.data!),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: SearchBar(
+              controller: _searchController,
+              hintText: 'Szukaj tytułu lub tekstu',
+              leading: const Icon(Icons.search),
+              trailing: [
+                if (_query.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Wyczyść',
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+              ],
+              onChanged: (value) => setState(() => _query = value),
+              elevation: const WidgetStatePropertyAll(0),
             ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 12, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  songsCount(songs.length),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SongSortButton(),
+            ],
           ),
         ),
         Expanded(
@@ -191,7 +282,14 @@ class _SongListScreenState extends State<SongListScreen> {
                     itemCount: songs.length,
                     itemBuilder: (context, i) => SongTile(
                       song: songs[i],
-                      onTap: () => _openSong(songs, i),
+                      selected: selection?.contains(songs[i].id),
+                      onTap: selection != null
+                          ? () => _toggle(songs[i])
+                          : () => _openSong(songs, i),
+                      // Przytrzymanie włącza zaznaczanie wielu piosenek.
+                      onLongPress: _canEdit && selection == null
+                          ? () => _toggle(songs[i])
+                          : null,
                     ),
                   ),
                 ),
@@ -216,12 +314,22 @@ class SongTile extends StatelessWidget {
     this.leading,
     this.trailing = const Icon(Icons.chevron_right),
     this.labels = const [],
+    this.onLongPress,
+    this.selected,
+    this.enabled = true,
   });
 
   final Song song;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
-  /// Domyślnie kółko z pierwszą literą tytułu.
+  /// Tryb zaznaczania: true/false = zaznaczona lub nie, null = zwykła lista.
+  final bool? selected;
+
+  /// W trybie zaznaczania: czy tę piosenkę w ogóle można zaznaczyć.
+  final bool enabled;
+
+  /// Np. numer w setliście; zwykła lista piosenek nie ma ikon.
   final Widget? leading;
   final Widget? trailing;
 
@@ -231,23 +339,19 @@ class SongTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final initial = song.sortKey.isEmpty
-        ? '#'
-        : song.title
-              .replaceFirst(RegExp(r'^[^\p{L}\p{N}]+', unicode: true), '')
-              .characters
-              .first
-              .toUpperCase();
-
+    final selecting = selected != null;
     return ListTile(
       onTap: onTap,
-      leading:
-          leading ??
-          CircleAvatar(
-            backgroundColor: colors.secondaryContainer,
-            foregroundColor: colors.onSecondaryContainer,
-            child: Text(initial),
-          ),
+      onLongPress: onLongPress,
+      enabled: enabled,
+      selected: selected ?? false,
+      // Przy zaznaczaniu - kółko do odhaczenia; poza tym bez ikon.
+      leading: selecting
+          ? Icon(
+              selected! ? Icons.check_circle : Icons.radio_button_unchecked,
+              color: selected! ? colors.primary : colors.outline,
+            )
+          : leading,
       title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: labels.isEmpty
           ? Text(
@@ -267,7 +371,79 @@ class SongTile extends StatelessWidget {
                 Wrap(spacing: 4, runSpacing: 4, children: labels),
               ],
             ),
-      trailing: trailing,
+      trailing: selecting ? null : trailing,
+    );
+  }
+}
+
+/// Pasek trybu zaznaczania: liczba zaznaczonych, zaznacz wszystkie, usuń.
+class SelectionBar extends StatelessWidget {
+  const SelectionBar({
+    super.key,
+    required this.count,
+    required this.onClose,
+    required this.onSelectAll,
+    required this.onDelete,
+    this.hint,
+  });
+
+  final int count;
+  final VoidCallback onClose;
+  final VoidCallback onSelectAll;
+  final VoidCallback? onDelete;
+
+  /// Dopisek pod licznikiem, np. "usuwa tylko z Mojego śpiewnika".
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      color: colors.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Zakończ zaznaczanie',
+              icon: const Icon(Icons.close),
+              onPressed: onClose,
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    count == 0 ? 'Zaznacz piosenki' : 'Zaznaczono: $count',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                  if (hint != null)
+                    Text(
+                      hint!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSecondaryContainer,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Zaznacz wszystkie',
+              icon: const Icon(Icons.select_all),
+              onPressed: onSelectAll,
+            ),
+            IconButton(
+              tooltip: 'Usuń zaznaczone',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: count == 0 ? null : onDelete,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

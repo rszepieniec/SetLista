@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'models.dart';
 
-export 'data/repository.dart' show songsCount;
+export 'data/repository.dart' show songsCount, songsCountAcc;
 
 /// Ekran "nic tu nie ma" albo błąd: duża ikona, tytuł, opis i przycisk.
 class InfoState extends StatelessWidget {
@@ -271,6 +273,105 @@ class SourceChip extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Wykonuje dłuższą operację z oknem postępu ("Importowanie… 120 z 285").
+/// [task] zgłasza postęp przez `report(done, total)`.
+Future<T> runWithProgress<T>(
+  BuildContext context, {
+  required String title,
+  required Future<T> Function(void Function(int done, int total) report) task,
+}) async {
+  final progress = ValueNotifier<(int, int)>((0, 0));
+  final navigator = Navigator.of(context, rootNavigator: true);
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text(title),
+          content: ValueListenableBuilder<(int, int)>(
+            valueListenable: progress,
+            builder: (context, value, _) {
+              final (done, total) = value;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LinearProgressIndicator(
+                    value: total == 0 ? null : done / total,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(total == 0 ? 'Przygotowanie…' : '$done z $total'),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+  try {
+    return await task((done, total) => progress.value = (done, total));
+  } finally {
+    navigator.pop();
+    progress.dispose();
+  }
+}
+
+/// Logo aplikacji (nutka na gradiencie) z zaokrąglonymi rogami jak ikona.
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 32});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.23),
+      child: Image.asset(
+        'assets/branding/logo.png',
+        width: size,
+        height: size,
+        filterQuality: FilterQuality.medium,
+      ),
+    );
+  }
+}
+
+/// Stopka "powered by" z logo Grupki.
+class PoweredByGrupka extends StatelessWidget {
+  const PoweredByGrupka({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      label: 'powered by Grupka',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            'powered by',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 6),
+          ExcludeSemantics(
+            child: Image.asset(
+              'assets/branding/grupka.png',
+              height: 22,
+              filterQuality: FilterQuality.medium,
+            ),
+          ),
+        ],
       ),
     );
   }

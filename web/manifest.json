@@ -1,11 +1,11 @@
 {
-    "name": "song_viewer",
-    "short_name": "song_viewer",
+    "name": "SetLista",
+    "short_name": "SetLista",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0B0B2A",
+    "theme_color": "#3F2BCC",
+    "description": "Śpiewnik dla Ciebie i Twojego zespołu",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -94,8 +94,7 @@ class _ChatTabState extends State<ChatTab> {
     required bool exists,
   }) async {
     final mine = message.authorId == _repo.uid;
-    final isSetlist =
-        message.type == MessageType.setlist && message.playlistId != null;
+    final isSetlist = _isSetlistEvent(message);
     final canDeleteSetlist =
         isSetlist && exists && widget.team.canEdit(_repo.uid);
     if (!mine && !canDeleteSetlist) return;
@@ -151,7 +150,8 @@ class _ChatTabState extends State<ChatTab> {
 
   void _openEvent(ChatMessage message) {
     switch (message.type) {
-      case MessageType.setlist when message.playlistId != null:
+      case MessageType.setlist || MessageType.setlistUpdated
+          when message.playlistId != null:
         openSetlist(context, _repo, widget.team.id, message.playlistId!);
       case MessageType.songsImported:
         widget.onShowSongs();
@@ -232,8 +232,7 @@ class _ChatTabState extends State<ChatTab> {
                     return Column(
                       children: [
                         if (newDay) _DayHeader(date: message.createdAt),
-                        if (message.type == MessageType.setlist &&
-                            message.playlistId != null)
+                        if (_isSetlistEvent(message))
                           StreamBuilder<Playlist?>(
                             stream: _setlistOf(message.playlistId!),
                             builder: (context, s) {
@@ -287,6 +286,11 @@ class _ChatTabState extends State<ChatTab> {
     );
   }
 }
+
+/// Udostępnienie albo zmiana setlisty - karta z odnośnikiem do setlisty.
+bool _isSetlistEvent(ChatMessage m) =>
+    (m.type == MessageType.setlist || m.type == MessageType.setlistUpdated) &&
+    m.playlistId != null;
 
 bool _sameDay(DateTime? a, DateTime? b) {
   a ??= DateTime.now();
@@ -362,6 +366,10 @@ class _EventCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final (icon, action) = switch (message.type) {
       MessageType.setlist => (Icons.queue_music, 'Otwórz setlistę'),
+      MessageType.setlistUpdated => (
+        Icons.playlist_add_check,
+        'Otwórz setlistę',
+      ),
       MessageType.songAdded => (Icons.library_add_outlined, 'Otwórz piosenkę'),
       MessageType.songUpdated => (Icons.edit_note, 'Otwórz piosenkę'),
       MessageType.songsImported => (Icons.upload_file, 'Zobacz śpiewnik'),

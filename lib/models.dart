@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Zespół albo "Mój śpiewnik" (zespół z personal == true).
@@ -10,6 +12,7 @@ class Team {
     required this.roles,
     required this.memberIds,
     required this.memberNames,
+    this.colors = const [],
   });
 
   final String id;
@@ -19,6 +22,9 @@ class Team {
   final Map<String, String> roles;
   final List<String> memberIds;
   final Map<String, String> memberNames;
+
+  /// Kolor kafelka: pusty = domyślny, 1 kolor albo 2 kolory gradientu.
+  final List<Color> colors;
 
   factory Team.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? const {};
@@ -32,6 +38,7 @@ class Team {
       memberNames: Map<String, String>.from(
         d['memberNames'] as Map? ?? const {},
       ),
+      colors: colorsFromJson(d['colors']),
     );
   }
 
@@ -56,11 +63,19 @@ class Playlist {
     this.date,
     this.createdBy,
     this.createdAt,
+    this.addedAt = const {},
   });
 
   final String id;
   final String name;
   final List<String> songIds;
+
+  /// Kiedy dodano piosenkę do setlisty (id piosenki -> czas). Puste dla
+  /// piosenek dodanych przy tworzeniu setlisty i dla starszych setlist.
+  final Map<String, DateTime> addedAt;
+
+  /// Kiedy piosenka [songId] trafiła do tej setlisty (w przybliżeniu).
+  DateTime? addedTime(String songId) => addedAt[songId] ?? createdAt;
   final DateTime? date;
   final String? createdBy;
   final DateTime? createdAt;
@@ -74,6 +89,11 @@ class Playlist {
       date: (d['date'] as Timestamp?)?.toDate(),
       createdBy: d['createdBy'] as String?,
       createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
+      addedAt: {
+        for (final MapEntry(:key, :value)
+            in (d['addedAt'] as Map? ?? const {}).entries)
+          if (key is String && value is Timestamp) key: value.toDate(),
+      },
     );
   }
 }
@@ -89,7 +109,8 @@ enum MessageType {
   joined,
   left,
   teamCreated,
-  teamRenamed;
+  teamRenamed,
+  setlistUpdated;
 
   static const _ids = {
     text: 'text',
@@ -102,6 +123,7 @@ enum MessageType {
     left: 'left',
     teamCreated: 'team_created',
     teamRenamed: 'team_renamed',
+    setlistUpdated: 'setlist_updated',
   };
 
   String get id => _ids[this]!;
@@ -234,3 +256,13 @@ class Presence {
     );
   }
 }
+
+/// Kolory kafelka zapisane w Firestore jako liczby ARGB.
+List<Color> colorsFromJson(Object? value) => [
+  for (final c in (value is List ? value : const []).whereType<int>().take(2))
+    Color(c),
+];
+
+List<int> colorsToJson(List<Color> colors) => [
+  for (final c in colors.take(2)) c.toARGB32(),
+];

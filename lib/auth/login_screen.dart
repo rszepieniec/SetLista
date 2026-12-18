@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../debug_log.dart';
 import '../messages.dart';
+import '../widgets.dart';
 
 enum _Mode { signIn, register }
 
@@ -96,6 +97,17 @@ class _LoginScreenState extends State<LoginScreen> {
     final register = _mode == _Mode.register;
 
     return Scaffold(
+      bottomNavigationBar: const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+          // heightFactor: 1 - stopka ma wysokość treści, a nie całego ekranu.
+          child: Align(
+            alignment: Alignment.centerRight,
+            heightFactor: 1,
+            child: PoweredByGrupka(),
+          ),
+        ),
+      ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -108,11 +120,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(
-                        Icons.queue_music,
-                        size: 64,
-                        color: theme.colorScheme.primary,
-                      ),
+                      const Center(child: AppLogo(size: 80)),
                       const SizedBox(height: 12),
                       Text(
                         'SetLista',

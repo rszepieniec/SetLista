@@ -85,10 +85,9 @@ class SongViewerApp extends StatelessWidget {
 //    ogarnąć jakie dane są w formacie sng, czy jest tam refren itd.
 // 2. integracja chwytów do tego? popytać moni/kacpra
 // 3. rozwinięcie search engine, jak tanio i szybko zrobić wyszukiwanie po tekście,
-//    tytule, vibe'ie ogólnym, tematyce, nastroju, - zreaserchować mądre rozwiązanie, 
+//    tytule, vibe'ie ogólnym, tematyce, nastroju, - zreaserchować mądre rozwiązanie,
 // 4. integracja z worshipem, export - gotowy spiewnik wyeksportować do gotowego zipa
 //   - folderu z plikami w sng (po słowacku?xd)
-// 5. przetestować czy edycja udsotepnionej playlisty działa (równiez przez osoby,
-//    które nie są jej autorami), np kolejności, itd. dodaj wiadomość (może być mała wiadomość w czacie)
-// 6. IrealPro zobaczyć czy mozliwe jest przekierowanie do piosenki w tamtej apce, 
-// 7. Dodać mozliwość customowania labelów do piosenek 
+// 6. IrealPro zobaczyć czy mozliwe jest przekierowanie do piosenki w tamtej apce,
+// 7. Dodać mozliwość customowania labelów do piosenek
+// 8. powiadomienia? z mozliwościa ich wyciszenia?

@@ -10,6 +10,7 @@ import '../models.dart';
 import '../song.dart';
 import '../song_edit_screen.dart';
 import '../song_picker_screen.dart';
+import '../widgets.dart';
 import 'song_import.dart';
 
 /// Arkusz "Dodaj piosenki": nowa, z plików (także Dysk Google), z folderu,
@@ -99,10 +100,19 @@ Future<void> _importFiles(
   // FileType.any: rozszerzenia filtrujemy sami - .sng nie jest znane systemom.
   final picked = await FilePicker.pickFiles(dialogTitle: 'Wybierz piosenki');
   if (picked.isEmpty || !context.mounted) return;
-  final files = [
-    for (final file in picked)
-      (name: file.name, bytes: await file.readAsBytes()),
-  ];
+  // Z Dysku Google pliki pobierają się dopiero teraz - stąd pasek postępu.
+  final files = await runWithProgress(
+    context,
+    title: 'Wczytywanie plików…',
+    task: (report) async {
+      final files = <({String name, Uint8List bytes})>[];
+      for (final file in picked) {
+        files.add((name: file.name, bytes: await file.readAsBytes()));
+        report(files.length, picked.length);
+      }
+      return files;
+    },
+  );
   if (!context.mounted) return;
   await _preview(context, repository, team, currentSongs, parseFiles(files));
 }
@@ -117,15 +127,29 @@ Future<void> _importFolder(
     dialogTitle: 'Wybierz folder z piosenkami',
   );
   if (path == null || !context.mounted) return;
-  final files = <({String name, Uint8List bytes})>[];
-  await for (final entity in Directory(path).list(recursive: true)) {
-    if (entity is! File) continue;
-    final name = entity.uri.pathSegments.last;
-    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-    if (supportedExtensions.contains(ext)) {
-      files.add((name: name, bytes: await entity.readAsBytes()));
-    }
-  }
+  final files = await runWithProgress(
+    context,
+    title: 'Wczytywanie folderu…',
+    task: (report) async {
+      final paths = [
+        await for (final entity in Directory(path).list(recursive: true))
+          if (entity is File &&
+              supportedExtensions.contains(
+                entity.path.split('.').last.toLowerCase(),
+              ))
+            entity,
+      ];
+      final files = <({String name, Uint8List bytes})>[];
+      for (final file in paths) {
+        files.add((
+          name: file.uri.pathSegments.last,
+          bytes: await file.readAsBytes(),
+        ));
+        report(files.length, paths.length);
+      }
+      return files;
+    },
+  );
   if (!context.mounted) return;
   await _preview(context, repository, team, currentSongs, parseFiles(files));
 }
@@ -160,7 +184,7 @@ Future<void> _preview(
     ),
   );
   if (count != null) {
-    showMessage('Dodano ${songsCount(count)} do „${team.name}”');
+    showMessage('Dodano ${songsCountAcc(count)} do „${team.name}”');
   }
 }
 
@@ -201,7 +225,7 @@ Future<void> addFromPersonal(
   if (picked == null || picked.isEmpty) return;
   try {
     await repository.copySongsToTeam(picked, team.id);
-    showMessage('Dodano ${songsCount(picked.length)} do „${team.name}”');
+    showMessage('Dodano ${songsCountAcc(picked.length)} do „${team.name}”');
   } catch (e) {
     showMessage('Nie udało się dodać: $e');
   }
@@ -256,7 +280,15 @@ class _ImportPreviewScreenState extends State<ImportPreviewScreen> {
         for (var i = 0; i < _songs.length; i++)
           if (_selected.contains(i)) _songs[i],
       ];
-      await widget.repository.importSongs(widget.team.id, songs);
+      await runWithProgress(
+        context,
+        title: 'Importowanie piosenek…',
+        task: (report) => widget.repository.importSongs(
+          widget.team.id,
+          songs,
+          onProgress: report,
+        ),
+      );
       if (mounted) Navigator.pop(context, songs.length);
     } catch (e) {
       showMessage('Import się nie udał: $e');

@@ -1,5 +1,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'dart:ui' show Color;
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:song_viewer/data/repository.dart';
@@ -455,4 +457,144 @@ void main() {
       );
     },
   );
+
+  test('usuwanie wielu piosenek naraz, z postępem', () async {
+    final band = await createBand();
+    await ala.importSongs(band.id, [
+      for (var i = 1; i <= 5; i++)
+        ImportedSong(title: 'Piosenka $i', lyrics: '', source: '$i.txt'),
+    ]);
+    final songs = await ala.songs(band.id).first;
+    final progress = <int>[];
+    await ala.deleteSongs(
+      band.id,
+      songs.take(3).toList(),
+      onProgress: (done, total) => progress.add(done),
+    );
+    expect((await ala.songs(band.id).first).map((s) => s.title), [
+      'Piosenka 4',
+      'Piosenka 5',
+    ]);
+    expect(progress.last, 3);
+    // (Historii po usunięciu nie sprawdzamy: atrapa Firestore usuwa ją razem
+    // z dokumentem, prawdziwy Firestore zostawia podkolekcję revisions.)
+  });
+
+  test('usunięcie z Mojego śpiewnika nie rusza kopii w zespole', () async {
+    final band = await createBand();
+    const mine = 'personal_ala';
+    await ala.saveSong(mine, title: 'Barka', author: '', lyrics: 'moja');
+    await ala.copySongsToTeam(await ala.songs(mine).first, band.id);
+    await ala.deleteSongs(mine, await ala.songs(mine).first);
+    expect(await ala.songs(mine).first, isEmpty);
+    expect((await ala.songs(band.id).first).single.title, 'Barka');
+  });
+
+  test('import zgłasza postęp paczkami', () async {
+    final band = await createBand();
+    final progress = <(int, int)>[];
+    await ala.importSongs(band.id, [
+      for (var i = 1; i <= 120; i++)
+        ImportedSong(title: 'Piosenka $i', lyrics: '', source: '$i.txt'),
+    ], onProgress: (done, total) => progress.add((done, total)));
+    expect(progress, [(50, 120), (100, 120), (120, 120)]);
+    expect(await ala.songs(band.id).first, hasLength(120));
+  });
+
+  test('zmiana setlisty: wiadomość "zmienił(a) setlistę" na czacie', () async {
+    final band = await createBand();
+    final id = ala.newPlaylistId(band.id);
+    await ala.createPlaylist(band.id, id, name: 'Próba', songIds: ['a', 'b']);
+    await ala.updatePlaylist(band.id, id, songIds: ['b', 'a']);
+    final setlist = (await ala.playlist(band.id, id).first)!;
+    await ala.notifySetlistEdited(band.id, setlist);
+
+    final event = (await chat(ala, band.id)).first;
+    expect(event.type, MessageType.setlistUpdated);
+    expect(event.playlistId, id);
+    expect(
+      eventSentence(event, mine: false),
+      'Ala zmienił(a) setlistę „Próba” (2 piosenki)',
+    );
+    // W Moim śpiewniku nie ma czatu - nic się nie wysyła.
+    await ala.notifySetlistEdited('personal_ala', setlist);
+    expect(
+      await db
+          .collection('teams/personal_ala/messages')
+          .get()
+          .then((s) => s.docs),
+      isEmpty,
+    );
+  });
+
+  test('usunięte piosenki znikają też z setlist tego śpiewnika', () async {
+    final band = await createBand();
+    await ala.importSongs(band.id, [
+      for (final t in ['A', 'B', 'C'])
+        ImportedSong(title: t, lyrics: '', source: '$t.txt'),
+    ]);
+    final songs = await ala.songs(band.id).first;
+    final id = ala.newPlaylistId(band.id);
+    await ala.createPlaylist(
+      band.id,
+      id,
+      name: 'Próba',
+      songIds: [for (final s in songs) s.id],
+    );
+    await ala.deleteSongs(band.id, [songs[0], songs[2]]);
+    final setlist = (await ala.playlist(band.id, id).first)!;
+    expect(setlist.songIds, [songs[1].id]);
+  });
+
+  test('setlista pamięta, kiedy dodano piosenkę (sortowanie)', () async {
+    final band = await createBand();
+    final id = ala.newPlaylistId(band.id);
+    await ala.createPlaylist(band.id, id, name: 'Próba', songIds: ['a']);
+    await ala.updatePlaylist(
+      band.id,
+      id,
+      songIds: ['a', 'b'],
+      previousSongIds: ['a'],
+    );
+    var setlist = (await ala.playlist(band.id, id).first)!;
+    expect(setlist.addedAt.keys, ['b']);
+    expect(setlist.addedTime('a'), setlist.createdAt);
+    expect(setlist.addedTime('b'), isNotNull);
+
+    await ala.updatePlaylist(
+      band.id,
+      id,
+      songIds: ['a'],
+      previousSongIds: ['a', 'b'],
+    );
+    setlist = (await ala.playlist(band.id, id).first)!;
+    expect(setlist.addedAt, isEmpty);
+  });
+
+  test('kolor kafelka zespołu i kafelków osobistych', () async {
+    final band = await createBand();
+    const blue = Color(0xFF1E88E5), pink = Color(0xFFD81B60);
+    await ala.setTeamColors(band, [blue, pink]);
+    await ala.watchTeams().first;
+    expect(ala.team(band.id)!.colors, [blue, pink]);
+    await ala.setTeamColors(band, []);
+    await ala.watchTeams().first;
+    expect(ala.team(band.id)!.colors, isEmpty);
+
+    await ala.setTileColors('songbook', [pink]);
+    await ala.setTileColors('setlists', [blue, pink]);
+    expect(await ala.tileColors().first, {
+      'songbook': [pink],
+      'setlists': [blue, pink],
+    });
+  });
+
+  test('kolory w bazie: najwyżej 2, tylko liczby', () {
+    expect(colorsFromJson(null), isEmpty);
+    expect(colorsFromJson([0xFF000000, 'x', 0xFFFFFFFF, 0xFF111111]), [
+      const Color(0xFF000000),
+      const Color(0xFFFFFFFF),
+    ]);
+    expect(colorsToJson([const Color(0xFF1E88E5)]), [0xFF1E88E5]);
+  });
 }
